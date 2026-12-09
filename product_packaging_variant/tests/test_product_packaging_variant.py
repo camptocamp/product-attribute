@@ -45,46 +45,49 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         )
 
     def test_packaging_added_to_one_variant_only(self):
-        """A packaging added on a variant is not added to the other variants.
+        """A packaging added on a variant is an extra packaging of that variant.
 
         Scenario:
             1. Add a dozen packaging to the red variant.
         Expected:
-            - Only the red variant has the dozen.
-            - The product's packagings show the dozen.
+            - Only the red variant has the dozen, as an extra packaging.
+            - The product does not share it with its variants.
         """
         self.red.packaging_ids = [Command.create({"uom_id": self.uom_dozen.id})]
         self.assertEqual(self.red.uom_ids, self.uom_dozen)
+        self.assertEqual(self.red.extra_uom_ids, self.uom_dozen)
         self.assertFalse(self.blue.packaging_ids)
         self.assertFalse(self.green.packaging_ids)
-        self.assertEqual(self.template.uom_ids, self.uom_dozen)
+        self.assertFalse(self.template.uom_ids)
 
     def test_packaging_changed_on_one_variant_only(self):
         """Changing a variant's packaging unit leaves the other variants alone.
 
         Scenario:
-            1. Give a dozen packaging to every variant.
+            1. Share a dozen packaging with every variant.
             2. Change the red variant's dozen to a pack of 6.
         Expected:
             - The red variant has the pack of 6, the others keep the dozen.
-            - The product's packagings show both.
+            - The dozen is no longer shared: it is an extra packaging of the
+              blue and green variants.
         """
         self.template.uom_ids = self.uom_dozen
         self.red.packaging_ids.uom_id = self.uom_pack_6
         self.assertEqual(self.red.uom_ids, self.uom_pack_6)
         self.assertEqual(self.blue.uom_ids, self.uom_dozen)
         self.assertEqual(self.green.uom_ids, self.uom_dozen)
-        self.assertEqual(self.template.uom_ids, self.uom_dozen | self.uom_pack_6)
+        self.assertFalse(self.template.uom_ids)
+        self.assertEqual(self.blue.extra_uom_ids, self.uom_dozen)
 
     def test_packaging_removed_from_one_variant_only(self):
         """Removing a variant's packaging leaves the other variants alone.
 
         Scenario:
-            1. Give a dozen packaging to every variant.
+            1. Share a dozen packaging with every variant.
             2. Remove it from the red variant.
         Expected:
-            - The red variant has no packaging, the others keep the dozen.
-            - The product's packagings still show the dozen.
+            - The red variant has no packaging, the others keep the dozen, as
+              an extra packaging.
         """
         self.template.uom_ids = self.uom_dozen
         with mute_logger("odoo.models.unlink"):
@@ -92,7 +95,7 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         self.assertFalse(self.red.uom_ids)
         self.assertEqual(self.blue.uom_ids, self.uom_dozen)
         self.assertEqual(self.green.uom_ids, self.uom_dozen)
-        self.assertEqual(self.template.uom_ids, self.uom_dozen)
+        self.assertFalse(self.template.uom_ids)
 
     def test_variant_uom_ids(self):
         """Setting a variant's packaging units manages its packagings.
@@ -113,19 +116,34 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         self.assertEqual(self.red.packaging_ids.uom_id, self.uom_gross)
         self.assertFalse((self.blue | self.green).packaging_ids)
 
-    def test_template_uom_ids_applies_the_change(self):
-        """Editing the product's packagings only applies what changed.
+    def test_variant_extra_uom_ids(self):
+        """Setting a variant's extra packagings manages its packagings.
+
+        Scenario:
+            1. Share the gross with every variant.
+            2. Set the dozen as the red variant's extra packaging.
+        Expected:
+            - The red variant has the gross and the dozen.
+            - The other variants only have the gross.
+        """
+        self.template.uom_ids = self.uom_gross
+        self.red.extra_uom_ids = self.uom_dozen
+        self.assertEqual(self.red.packaging_ids.uom_id, self.uom_gross | self.uom_dozen)
+        self.assertEqual(self.blue.packaging_ids.uom_id, self.uom_gross)
+
+    def test_template_uom_ids_shared(self):
+        """The product's packagings are shared by all its variants.
 
         Scenario:
             1. Give a dozen packaging to the red variant and a pack of 6 to the
                blue one.
             2. On the product, add the gross.
-            3. On the product, remove the pack of 6.
+            3. On the product, remove the gross.
         Expected:
             - After step 2, every variant has the gross, and the red and blue
-              variants keep their own packaging.
-            - After step 3, the blue variant only has the gross, and the red
-              variant still has its dozen.
+              variants keep their extra packaging.
+            - After step 3, no variant has the gross, and the red and blue
+              variants still have their extra packaging.
         """
         self.red.uom_ids = self.uom_dozen
         self.blue.uom_ids = self.uom_pack_6
@@ -134,115 +152,29 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         self.assertEqual(self.blue.uom_ids, self.uom_pack_6 | self.uom_gross)
         self.assertEqual(self.green.uom_ids, self.uom_gross)
         with mute_logger("odoo.models.unlink"):
-            self.template.uom_ids -= self.uom_pack_6
-        self.assertEqual(self.red.uom_ids, self.uom_dozen | self.uom_gross)
-        self.assertEqual(self.blue.uom_ids, self.uom_gross)
-        self.assertEqual(self.green.uom_ids, self.uom_gross)
-
-    def test_template_uom_ids_removes_from_every_variant(self):
-        """A packaging removed from the product leaves all the variants.
-
-        Scenario:
-            1. Give a dozen packaging to every variant, and a pack of 6 to the
-               red and blue ones.
-            2. On the product, remove the pack of 6.
-        Expected:
-            - No variant has the pack of 6 anymore.
-        """
-        self.template.uom_ids = self.uom_dozen
-        (self.red | self.blue).uom_ids = self.uom_dozen | self.uom_pack_6
-        with mute_logger("odoo.models.unlink"):
-            self.template.uom_ids -= self.uom_pack_6
-        self.assertEqual(self.template.uom_ids, self.uom_dozen)
-        for variant in self.red | self.blue | self.green:
-            self.assertEqual(variant.uom_ids, self.uom_dozen)
-
-    def test_new_variant_gets_product_packagings(self):
-        """A new variant starts with all the packagings of the product.
-
-        Scenario:
-            1. Give a dozen packaging to the red variant and a pack of 6 to the
-               blue one.
-            2. Add the size attribute, which creates new variants.
-        Expected:
-            - Each new variant has the dozen and the pack of 6.
-        """
-        self.red.uom_ids = self.uom_dozen
-        self.blue.uom_ids = self.uom_pack_6
-        with mute_logger("odoo.models.unlink"):
-            self.template.attribute_line_ids = [
-                Command.create(
-                    {
-                        "attribute_id": self.size_attribute.id,
-                        "value_ids": [Command.set(self.size_attribute.value_ids.ids)],
-                    }
-                )
-            ]
-        for variant in self.template.product_variant_ids:
-            self.assertEqual(variant.uom_ids, self.uom_dozen | self.uom_pack_6)
-
-    def test_available_uoms(self):
-        """The available units of a variant are its unit and its packagings."""
-        self._enable_uom()
-        self.red.uom_ids = self.uom_dozen
-        self.assertEqual(self.red._get_available_uoms(), self.uom_unit | self.uom_dozen)
-        self.assertTrue(self.red._has_multiple_uoms())
-        self.assertEqual(self.blue._get_available_uoms(), self.uom_unit)
-        self.assertFalse(self.blue._has_multiple_uoms())
-        self.assertTrue(self.template._has_multiple_uoms())
-
-    def test_single_variant_product(self):
-        """On a single-variant product, the product and its variant match.
-
-        Scenario:
-            1. On a product without variants, set a dozen packaging from the
-               product.
-            2. Replace it with a pack of 6 from the variant.
-        Expected:
-            - After each step, the product and its variant show the same
-              packagings.
-        """
-        template = self.product.product_tmpl_id
-        template.uom_ids = self.uom_dozen
-        self.assertEqual(self.product.uom_ids, self.uom_dozen)
-        with mute_logger("odoo.models.unlink"):
-            self.product.uom_ids = self.uom_pack_6
-        self.assertEqual(template.uom_ids, self.uom_pack_6)
+            self.template.uom_ids -= self.uom_gross
+        self.assertEqual(self.red.uom_ids, self.uom_dozen)
+        self.assertEqual(self.blue.uom_ids, self.uom_pack_6)
+        self.assertFalse(self.green.uom_ids)
 
     def test_template_uom_ids_replaced(self):
-        """Replacing the product's packagings keeps, removes and adds at once.
+        """Replacing the product's packagings keeps the extra ones.
 
         Scenario:
-            1. Give a dozen packaging to every variant, and a pack of 6 to the
-               red one.
-            2. On the product, replace the packagings with the dozen and the
-               gross.
+            1. Share a dozen packaging with every variant, and give a pack of 6
+               to the red one.
+            2. On the product, replace the packagings with the gross.
         Expected:
-            - Every variant has the dozen and the gross, and the red one lost
-              its pack of 6.
+            - Every variant has the gross instead of the dozen, and the red one
+              keeps its pack of 6.
         """
         self.template.uom_ids = self.uom_dozen
         self.red.uom_ids |= self.uom_pack_6
         with mute_logger("odoo.models.unlink"):
-            self.template.uom_ids = [Command.set((self.uom_dozen | self.uom_gross).ids)]
-        for variant in self.red | self.blue | self.green:
-            self.assertEqual(variant.uom_ids, self.uom_dozen | self.uom_gross)
-
-    def test_template_uom_ids_cleared(self):
-        """Clearing the product's packagings removes them from every variant.
-
-        Scenario:
-            1. Give a dozen packaging to the red variant and a pack of 6 to the
-               blue one.
-            2. On the product, clear the packagings.
-        Expected:
-            - No variant has a packaging anymore.
-        """
-        self.red.uom_ids = self.uom_dozen
-        self.blue.uom_ids = self.uom_pack_6
-        with mute_logger("odoo.models.unlink"):
-            self.template.uom_ids = False
-        self.assertFalse(self.template.product_variant_ids.packaging_ids)
+            self.template.uom_ids = [Command.set(self.uom_gross.ids)]
+        self.assertEqual(self.red.uom_ids, self.uom_pack_6 | self.uom_gross)
+        for variant in self.blue | self.green:
+            self.assertEqual(variant.uom_ids, self.uom_gross)
 
     def test_template_edit_keeps_existing_packagings(self):
         """Editing the product's packagings leaves the existing ones untouched.
@@ -284,8 +216,98 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         for variant in (self.blue | self.green) + chair.product_variant_ids:
             self.assertEqual(variant.uom_ids, self.uom_gross)
 
+    def test_new_variants_keep_extra_packagings(self):
+        """The variants replacing others keep their packagings.
+
+        Scenario:
+            1. Share the gross with every variant, and give a dozen packaging
+               to the red variant and a pack of 6 to the blue one.
+            2. Add the size attribute, which replaces the variants.
+        Expected:
+            - The new red variants have the gross and the dozen, the new blue
+              ones the gross and the pack of 6, the new green ones the gross.
+        """
+        self.template.uom_ids = self.uom_gross
+        self.red.uom_ids |= self.uom_dozen
+        self.blue.uom_ids |= self.uom_pack_6
+        with mute_logger("odoo.models.unlink"):
+            self.template.attribute_line_ids = [
+                Command.create(
+                    {
+                        "attribute_id": self.size_attribute.id,
+                        "value_ids": [Command.set(self.size_attribute.value_ids.ids)],
+                    }
+                )
+            ]
+        extra_uoms = {"red": self.uom_dozen, "blue": self.uom_pack_6}
+        for variant in self.template.product_variant_ids:
+            color = variant.product_template_attribute_value_ids.filtered(
+                lambda ptav: ptav.attribute_id == self.color_attribute
+            )
+            self.assertEqual(
+                variant.uom_ids,
+                self.uom_gross | extra_uoms.get(color.name, self.env["uom.uom"]),
+            )
+
+    def test_new_variant_gets_shared_packagings(self):
+        """A new variant starts with the packagings shared by the product.
+
+        Scenario:
+            1. Share the gross with the chair's sizes, and give a dozen
+               packaging to its size S.
+            2. Add size L to the chair.
+        Expected:
+            - The new size L has the gross only.
+        """
+        chair = self._create_chair(uom_ids=[Command.set(self.uom_gross.ids)])
+        size_s = chair.product_variant_ids.filtered(
+            lambda v: v.product_template_attribute_value_ids.name == "S"
+        )
+        size_s.uom_ids |= self.uom_dozen
+        chair.attribute_line_ids.value_ids |= self.size_attribute_l
+        size_l = chair.product_variant_ids.filtered(
+            lambda v: v.product_template_attribute_value_ids.name == "L"
+        )
+        self.assertEqual(size_l.uom_ids, self.uom_gross)
+        self.assertEqual(size_l.packaging_ids.uom_id, self.uom_gross)
+
+    def test_available_uoms(self):
+        """The available units of a variant are its unit and its packagings.
+
+        The product offers the packagings of all its variants.
+        """
+        self._enable_uom()
+        self.red.uom_ids = self.uom_dozen
+        self.assertEqual(self.red._get_available_uoms(), self.uom_unit | self.uom_dozen)
+        self.assertTrue(self.red._has_multiple_uoms())
+        self.assertEqual(self.blue._get_available_uoms(), self.uom_unit)
+        self.assertFalse(self.blue._has_multiple_uoms())
+        self.assertEqual(
+            self.template._get_available_uoms(), self.uom_unit | self.uom_dozen
+        )
+        self.assertTrue(self.template._has_multiple_uoms())
+
+    def test_single_variant_product(self):
+        """On a single-variant product, all the packagings are the product's.
+
+        Scenario:
+            1. On a product without variants, set a dozen packaging from the
+               product.
+            2. Replace it with a pack of 6 from the variant.
+        Expected:
+            - After each step, the product and its variant show the same
+              packagings, and the variant has no extra packaging.
+        """
+        template = self.product.product_tmpl_id
+        template.uom_ids = self.uom_dozen
+        self.assertEqual(self.product.uom_ids, self.uom_dozen)
+        with mute_logger("odoo.models.unlink"):
+            self.product.uom_ids = self.uom_pack_6
+        self.assertEqual(template.uom_ids, self.uom_pack_6)
+        self.assertFalse(self.product.extra_uom_ids)
+
     def test_create_template_with_variants_and_uom_ids(self):
-        """A product created with variants and packagings gives them to all.
+        """A product created with variants and packagings shares them.
 
         Scenario:
             1. Create a product with two sizes and the dozen and pack of 6.
@@ -315,55 +337,58 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         """Deleting the only variant with a packaging removes it from the product.
 
         Scenario:
-            1. Give a dozen packaging to the red variant and a pack of 6 to
-               every variant.
+            1. Share a pack of 6 with every variant, and give a dozen packaging
+               to the red variant.
             2. Delete the red variant.
         Expected:
-            - The product only shows the pack of 6.
+            - The product only offers the pack of 6.
         """
         self.template.uom_ids = self.uom_pack_6
         self.red.uom_ids |= self.uom_dozen
         with mute_logger("odoo.models.unlink"):
             self.red.unlink()
         self.assertEqual(self.template.uom_ids, self.uom_pack_6)
+        self.assertEqual(
+            self.template._get_available_uoms(), self.uom_unit | self.uom_pack_6
+        )
 
-    def test_archived_variant_left_alone(self):
-        """Archived variants do not count, and are left alone.
+    def test_archived_variant(self):
+        """Archived variants keep their extra packagings, and follow the shared ones.
 
         Scenario:
-            1. Give a dozen packaging to the red variant and a pack of 6 to
-               every variant, then archive the red one.
-            2. On the product, remove the pack of 6 and add the gross.
+            1. Share a pack of 6 with every variant, give a dozen packaging to
+               the red variant, then archive it.
+            2. On the product, replace the pack of 6 with the gross.
             3. Restore the red variant.
         Expected:
-            - After step 1, the product no longer shows the dozen.
-            - The red variant comes back with its dozen and pack of 6, without
-              the gross.
-            - The product shows the dozen and the pack of 6 again, from the red
-              variant.
+            - After step 1, the product no longer offers the dozen.
+            - The red variant comes back with its dozen and the gross.
         """
         self.template.uom_ids = self.uom_pack_6
         self.red.uom_ids |= self.uom_dozen
         self.red.action_archive()
-        self.assertEqual(self.template.uom_ids, self.uom_pack_6)
+        self.assertEqual(
+            self.template._get_available_uoms(), self.uom_unit | self.uom_pack_6
+        )
         with mute_logger("odoo.models.unlink"):
             self.template.uom_ids = self.uom_gross
         self.red.action_unarchive()
-        self.assertEqual(self.red.uom_ids, self.uom_dozen | self.uom_pack_6)
-        self.assertEqual(
-            self.template.uom_ids, self.uom_dozen | self.uom_pack_6 | self.uom_gross
-        )
+        self.assertEqual(self.red.uom_ids, self.uom_dozen | self.uom_gross)
+        self.assertEqual(self.red.packaging_ids.uom_id, self.uom_dozen | self.uom_gross)
 
     def test_search_variant_uom_ids(self):
-        """Variants are found by their own packagings.
+        """Variants are found by their shared and extra packagings.
 
         Scenario:
             1. Give a dozen packaging to the red variant only.
             2. Search the sofa variants by packaging.
+            3. Share the gross with every variant, and search again.
         Expected:
             - Searching for the dozen, or for any packaging, finds the red one.
             - Searching without the dozen, or without any packaging, finds the
               blue and green ones.
+            - Once shared, searching for the gross finds every variant, and
+              searching without any packaging finds none.
         """
         self.red.uom_ids = self.uom_dozen
         products = self.env["product.product"]
@@ -378,3 +403,259 @@ class TestProductPackagingVariant(ProductVariantsCommon):
         self.assertEqual(without_dozen, self.blue | self.green)
         self.assertEqual(with_any, self.red)
         self.assertEqual(without_any, self.blue | self.green)
+        self.template.uom_ids = self.uom_gross
+        with_gross = products.search([*sofa, ("uom_ids", "in", self.uom_gross.ids)])
+        without_any = products.search([*sofa, ("uom_ids", "=", False)])
+        self.assertEqual(with_gross, self.red | self.blue | self.green)
+        self.assertFalse(without_any)
+
+    def test_packaging_removed_from_archived_variant(self):
+        """Archived variants count in the packagings the product shares.
+
+        Scenario:
+            1. Share a dozen packaging with every variant, then archive the red
+               variant.
+            2. Remove the dozen from the archived red variant.
+        Expected:
+            - The product no longer shares the dozen: it is an extra packaging
+              of the blue and green variants.
+        """
+        self.template.uom_ids = self.uom_dozen
+        self.red.action_archive()
+        with mute_logger("odoo.models.unlink"):
+            self.red.packaging_ids.unlink()
+        self.assertFalse(self.template.uom_ids)
+        self.assertEqual(self.blue.extra_uom_ids, self.uom_dozen)
+        self.assertEqual(self.green.extra_uom_ids, self.uom_dozen)
+
+    def test_variant_without_packaging_deleted(self):
+        """Deleting the only variant without a packaging makes it shared.
+
+        Scenario:
+            1. Give a dozen packaging to the red and blue variants.
+            2. Delete the green variant, which has none.
+        Expected:
+            - The product shares the dozen, and no variant has it as an extra
+              packaging.
+        """
+        (self.red | self.blue).uom_ids = self.uom_dozen
+        self.assertFalse(self.template.uom_ids)
+        with mute_logger("odoo.models.unlink"):
+            self.green.unlink()
+        self.assertEqual(self.template.uom_ids, self.uom_dozen)
+        self.assertFalse((self.red | self.blue).extra_uom_ids)
+
+    def test_variant_without_packaging_archived(self):
+        """Archiving the only variant without a packaging does not make it shared.
+
+        Scenario:
+            1. Give a dozen packaging to the red and blue variants.
+            2. Archive the green variant, which has none.
+        Expected:
+            - The product still shares nothing: the dozen stays an extra
+              packaging of the red and blue variants.
+        """
+        (self.red | self.blue).uom_ids = self.uom_dozen
+        self.green.action_archive()
+        self.assertFalse(self.template.uom_ids)
+        self.assertEqual(self.red.extra_uom_ids, self.uom_dozen)
+
+    def test_packaging_added_to_every_variant(self):
+        """A packaging every variant ends up with is shared by the product.
+
+        Scenario:
+            1. Give a dozen packaging to the red and blue variants.
+            2. Give it to the green variant too.
+        Expected:
+            - The product shares the dozen, and no variant has it as an extra
+              packaging.
+        """
+        (self.red | self.blue).uom_ids = self.uom_dozen
+        self.green.uom_ids = self.uom_dozen
+        self.assertEqual(self.template.uom_ids, self.uom_dozen)
+        self.assertFalse(self.template.product_variant_ids.extra_uom_ids)
+
+    def test_shared_packaging_removed_from_variant_units(self):
+        """A shared packaging removed from a variant's units stays on the others.
+
+        Scenario:
+            1. Share a dozen packaging with every variant.
+            2. Remove the dozen from the red variant's units.
+        Expected:
+            - The red variant has no packaging left, the blue and green ones
+              keep the dozen, as an extra packaging.
+        """
+        self.template.uom_ids = self.uom_dozen
+        with mute_logger("odoo.models.unlink"):
+            self.red.uom_ids -= self.uom_dozen
+        self.assertFalse(self.red.packaging_ids)
+        self.assertFalse(self.template.uom_ids)
+        self.assertEqual(self.blue.extra_uom_ids, self.uom_dozen)
+
+    def test_extra_packaging_already_shared(self):
+        """An extra packaging the product already shares is not added twice.
+
+        Scenario:
+            1. Share a dozen packaging with every variant.
+            2. Set the dozen as an extra packaging of the red variant.
+        Expected:
+            - The red variant still has a single dozen packaging, shared by
+              the product, and no extra packaging.
+        """
+        self.template.uom_ids = self.uom_dozen
+        packaging = self.red.packaging_ids
+        self.red.extra_uom_ids = self.uom_dozen
+        self.assertEqual(self.red.packaging_ids, packaging)
+        self.assertFalse(self.red.extra_uom_ids)
+
+    def test_template_uom_ids_cleared(self):
+        """Clearing the product's packagings keeps the extra ones.
+
+        Scenario:
+            1. Share a dozen packaging with every variant, and give a pack of 6
+               to the red one.
+            2. On the product, clear the packagings.
+        Expected:
+            - No variant has the dozen anymore, and the red one keeps its pack
+              of 6.
+        """
+        self.template.uom_ids = self.uom_dozen
+        self.red.uom_ids |= self.uom_pack_6
+        with mute_logger("odoo.models.unlink"):
+            self.template.uom_ids = False
+        self.assertEqual(self.red.uom_ids, self.uom_pack_6)
+        self.assertFalse((self.blue | self.green).uom_ids)
+
+    def test_first_attribute_keeps_packagings(self):
+        """The variants of a product getting its first attribute keep its packagings.
+
+        Scenario:
+            1. Give a dozen packaging to a product without variants.
+            2. Add the color attribute, which replaces its variant.
+        Expected:
+            - Every new variant has the dozen, shared by the product.
+        """
+        template = self.env["product.template"].create(
+            {
+                "name": "Stool",
+                "uom_id": self.uom_unit.id,
+                "uom_ids": [Command.set(self.uom_dozen.ids)],
+            }
+        )
+        with mute_logger("odoo.models.unlink"):
+            template.attribute_line_ids = [
+                Command.create(
+                    {
+                        "attribute_id": self.color_attribute.id,
+                        "value_ids": [Command.set(self.color_attribute.value_ids.ids)],
+                    }
+                )
+            ]
+        self.assertEqual(len(template.product_variant_ids), 3)
+        self.assertEqual(template.uom_ids, self.uom_dozen)
+        for variant in template.product_variant_ids:
+            self.assertEqual(variant.packaging_ids.uom_id, self.uom_dozen)
+
+    def test_dynamic_variant_gets_shared_packagings(self):
+        """A dynamic variant starts with the packagings its product shares.
+
+        Scenario:
+            1. A table with a dynamic size has its sizes S and M, which share a
+               pack of 6, and size S also has a dozen.
+            2. Create the size L variant.
+        Expected:
+            - Size L only has the pack of 6.
+        """
+        size = self.env["product.attribute"].create(
+            {
+                "name": "Dynamic size",
+                "create_variant": "dynamic",
+                "value_ids": [Command.create({"name": name}) for name in "SML"],
+            }
+        )
+        table = self.env["product.template"].create(
+            {
+                "name": "Table",
+                "uom_id": self.uom_unit.id,
+                "attribute_line_ids": [
+                    Command.create(
+                        {
+                            "attribute_id": size.id,
+                            "value_ids": [Command.set(size.value_ids.ids)],
+                        }
+                    )
+                ],
+            }
+        )
+        ptav_s, ptav_m, ptav_l = table.attribute_line_ids.product_template_value_ids
+        size_s = table._create_product_variant(ptav_s)
+        table._create_product_variant(ptav_m)
+        table.uom_ids = self.uom_pack_6
+        size_s.uom_ids |= self.uom_dozen
+        size_l = table._create_product_variant(ptav_l)
+        self.assertEqual(size_l.uom_ids, self.uom_pack_6)
+        self.assertEqual(size_s.uom_ids, self.uom_pack_6 | self.uom_dozen)
+
+    def test_create_variant_with_extra_uom_ids(self):
+        """A variant created with extra packagings gets them on top of the shared ones.
+
+        Scenario:
+            1. A table with a dynamic size shares a pack of 6, and has its
+               size M.
+            2. Create its size S variant with a dozen as extra packaging.
+        Expected:
+            - Size S has the pack of 6 and the dozen, the dozen as extra
+              packaging.
+            - Size M only has the pack of 6.
+        """
+        size = self.env["product.attribute"].create(
+            {
+                "name": "Dynamic size",
+                "create_variant": "dynamic",
+                "value_ids": [Command.create({"name": name}) for name in "SM"],
+            }
+        )
+        table = self.env["product.template"].create(
+            {
+                "name": "Table",
+                "uom_id": self.uom_unit.id,
+                "uom_ids": [Command.set(self.uom_pack_6.ids)],
+                "attribute_line_ids": [
+                    Command.create(
+                        {
+                            "attribute_id": size.id,
+                            "value_ids": [Command.set(size.value_ids.ids)],
+                        }
+                    )
+                ],
+            }
+        )
+        ptav_s, ptav_m = table.attribute_line_ids.product_template_value_ids
+        size_m = table._create_product_variant(ptav_m)
+        size_s = self.env["product.product"].create(
+            {
+                "product_tmpl_id": table.id,
+                "product_template_attribute_value_ids": [Command.set(ptav_s.ids)],
+                "extra_uom_ids": [Command.set(self.uom_dozen.ids)],
+            }
+        )
+        self.assertEqual(size_s.packaging_ids.uom_id, self.uom_pack_6 | self.uom_dozen)
+        self.assertEqual(size_s.extra_uom_ids, self.uom_dozen)
+        self.assertEqual(size_m.uom_ids, self.uom_pack_6)
+
+    def test_copy_product(self):
+        """A duplicated product keeps the packagings it shares.
+
+        Scenario:
+            1. Share a dozen packaging with every sofa, and give a pack of 6
+               to the red one.
+            2. Duplicate the sofa.
+        Expected:
+            - Every variant of the copy has the dozen.
+        """
+        self.template.uom_ids = self.uom_dozen
+        self.red.uom_ids |= self.uom_pack_6
+        copy = self.template.copy()
+        self.assertEqual(copy.uom_ids, self.uom_dozen)
+        for variant in copy.product_variant_ids:
+            self.assertEqual(variant.packaging_ids.uom_id, self.uom_dozen)

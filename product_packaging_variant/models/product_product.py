@@ -21,6 +21,63 @@ class ProductProduct(models.Model):
         help="Additional packagings for this variant which can be used for sales",
     )
 
+    # Same field as Odoo 19.3+, so that its data is kept as is when migrating.
+    extra_uom_ids = fields.Many2many(
+        comodel_name="uom.uom",
+        string="Extra Packagings",
+        compute="_compute_extra_uom_ids",
+        inverse="_inverse_extra_uom_ids",
+        store=True,
+        readonly=False,
+        domain="[('id', '!=', uom_id)]",
+        help="Variant-specific additional packagings for this product which can be "
+        "used for sales",
+    )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        # OVERRIDE: a new variant starts with the packagings its product
+        # shares. They are read before it is created: until it has them, the
+        # product shares none.
+        templates = self.env["product.template"].browse(
+            vals["product_tmpl_id"] for vals in vals_list if vals.get("product_tmpl_id")
+        )
+        shared_uoms = {template: template.uom_ids for template in templates}
+        products = super().create(vals_list)
+        for product in products:
+            uoms = shared_uoms.get(product.product_tmpl_id, self.env["uom.uom"])
+            if missing_uoms := uoms - product.uom_ids:
+                product.uom_ids |= missing_uoms
+        products.filtered("extra_uom_ids")._recompute_extra_uom_ids()
+        return products
+
+    def write(self, vals):
+        res = super().write(vals)
+        if "extra_uom_ids" in vals:
+            self._recompute_extra_uom_ids()
+        return res
+
+    def _recompute_extra_uom_ids(self):
+        """Recompute the extra packagings set on the variants.
+
+        An extra packaging the product already shares is not one: the variant
+        has it anyway. The packagings do not change then, so nothing else
+        triggers the recompute.
+        """
+        self.env.add_to_compute(self._fields["extra_uom_ids"], self)
+
+    @api.depends("packaging_ids.uom_id", "product_tmpl_id.uom_ids")
+    def _compute_extra_uom_ids(self):
+        """Compute the units of the variant's packagings the product does not share."""
+        for product in self:
+            product.extra_uom_ids = (
+                product.packaging_ids.uom_id - product.product_tmpl_id.uom_ids
+            )
+
+    def _inverse_extra_uom_ids(self):
+        for product in self:
+            product.uom_ids = product.product_tmpl_id.uom_ids | product.extra_uom_ids
+
     @api.depends("packaging_ids.uom_id")
     def _compute_uom_ids(self):
         """Compute the variant's packaging units from its own packagings."""
